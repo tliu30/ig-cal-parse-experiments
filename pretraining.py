@@ -48,7 +48,8 @@ def main(model, tokenizer, raw_dataset, training_args):
         batched=True,
         remove_columns=raw_dataset.column_names,
     )
-    dataset = dataset.train_test_split(test_size=0.1)
+    # Ensure a deterministic split
+    dataset = dataset.train_test_split(test_size=0.1, shuffle=False)
 
     peft_config = LoraConfig(
         r=_RANK,  # rank 2 matrix should be fine for this
