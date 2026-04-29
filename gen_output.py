@@ -3,12 +3,14 @@ import boto3
 import datasets
 import dotenv
 import torch
-from transformers import AutoTokenizer, AutoModelForCausalLM
+from transformers import AutoProcessor, AutoModelForCausalLM
 import statistics
 import time
 import json
 from tqdm import tqdm
 from io import StringIO
+
+import model_config
 
 from gen_output_utils import (
     TTFTLogitsProcessor,
@@ -137,9 +139,11 @@ if __name__ == '__main__':
     model_name = args.modelname
     output_fname = args.outfname
     data_fname = args.datafname
+
+    config = model_config.get_config_for_model_name(model_name)
     
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(model_name)
+    tokenizer = AutoProcessor.from_pretrained(model_name)
+    model = config.auto_model_cls.from_pretrained(model_name)
     model.to(_DEVICE)
 
     eval_dataset = datasets.load_dataset(
