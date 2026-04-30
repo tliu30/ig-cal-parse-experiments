@@ -74,7 +74,7 @@ class PostData:
 
 
 def _get_system_prompt() -> str:
-    return open('SYSTEM_PROMPT.txt').read()[:30] + '...'
+    return open('SYSTEM_PROMPT.txt').read()
 
 
 def _generate_content(config: FormatConfig, text: str, image_paths: list[str] | None = None, images: list[ImageFile.ImageFile] | None = None) -> MessageContent:
