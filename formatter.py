@@ -15,14 +15,8 @@ class MessageContentText(TypedDict):
 
 class MessageContentImage(TypedDict):
     type: str
-    image: ImageFile.ImageFile
 
-class MessageContentImagePath(TypedDict):
-    type: str
-    path: str
-
-
-MessageContentItem = MessageContentText | MessageContentImage | MessageContentImagePath
+MessageContentItem = MessageContentText | MessageContentImage
 
 
 MessageContentList = list[MessageContentItem]
@@ -33,9 +27,9 @@ class Message(TypedDict):
     role: str
     content: MessageContent
 
-class T5Input(TypedDict):
-    text: str
-    images: list[ImageFile.ImageFile]
+class PreparedInputs(TypedDict):
+    text: str | list[Message]
+    images: list[ImageFile.ImageFile] | None
 
 
 @dataclass
@@ -77,31 +71,22 @@ def _get_system_prompt() -> str:
     return open('SYSTEM_PROMPT.txt').read()
 
 
-def _generate_content(config: FormatConfig, text: str, image_paths: list[str] | None = None, images: list[ImageFile.ImageFile] | None = None) -> MessageContent:
+def _generate_content(config: FormatConfig, text: str, num_images: int = 0) -> MessageContent:
     if config.content_is_list:
         content_items: list[MessageContentItem] = []
         if text:
             content_items.append({ "type": "text", "text": text })
 
         if config.content_includes_images:
-            if images:
-                for image in images:
-                    content_items.append({
-                        "type": "image",
-                        "image": image,
-                    })
-            elif image_paths:
-                for path in image_paths:
-                    content_items.append({
-                        "type": "image",
-                        "path": path
-                    })
+            if num_images > 0:
+                for _ in range(num_images):
+                    content_items.append({ "type": "image" })
         return content_items
     else:  # assume if not a list, is always string
         return text
 
 
-def generate_inputs(config: FormatConfig, post_data: PostData) -> list[Message] | T5Input:
+def generate_inputs(config: FormatConfig, post_data: PostData) -> PreparedInputs:
     if config.model_class == ModelClass.T5:
         image_keys = ""
         if config.content_includes_images:
@@ -116,17 +101,17 @@ def generate_inputs(config: FormatConfig, post_data: PostData) -> list[Message] 
     if config.model_class == ModelClass.CHAT:
         if config.include_system_prompt:
             messages.append({ "role": "system", "content": _generate_content(config, _get_system_prompt()) })
-            messages.append({ "role": "user", "content": _generate_content(config, post_data.text, image_paths=post_data.image_paths)})
+            messages.append({ "role": "user", "content": _generate_content(config, post_data.text, num_images=len(post_data.images)) })
         else:
             mod_content = (
                 f"{_get_system_prompt()}\n" +
                 f"Now extract an event from this post:\n\n" +
-                f"{_generate_content(config, post_data.text, image_paths=post_data.image_paths)}"
+                f"{_generate_content(config, post_data.text, num_images=len(post_data.images))}"
             )
             messages.append({ "role": "user", "content": mod_content})
     elif config.model_class == ModelClass.OCR:
         if config.model_name == "datalab-to/chandra-ocr-2":
-            messages.append({ "role": "user", "content": _generate_content(config, "", image_paths=post_data.image_paths)})
+            messages.append({ "role": "user", "content": _generate_content(config, "", num_images=len(post_data.images))})
         elif config.model_name == "zai-org/GLM-OCR":
             user_text_prompt = """请按下列JSON格式输出图中信息:
                 {
@@ -141,11 +126,14 @@ def generate_inputs(config: FormatConfig, post_data: PostData) -> list[Message] 
                     ]
                 }
             """
-            messages.append({ "role": "user", "content": _generate_content(config, user_text_prompt, image_paths=post_data.image_paths)})
+            messages.append({ "role": "user", "content": _generate_content(config, user_text_prompt, num_images=len(post_data.images))})
     else:
         raise ValueError(f"Do not recognize model class {config.model_class}")
 
-    return messages
+    return {
+        "text": messages,
+        "images": post_data.images if config.content_includes_images else None
+    }
 
 
 def generate_labels(config: FormatConfig, post_data: PostData) -> list[Message] | str:
