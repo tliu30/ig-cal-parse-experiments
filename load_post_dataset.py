@@ -40,16 +40,13 @@ def get_hf_dataset_from_ids(
             labels_filename=labels_filename,
         )
 
-        if config.model_class == ModelClass.T5:
-            data_d = {**formatter.generate_inputs(config, post_data)}  # type: ignore
-            if include_labels:
+        data_d = {**formatter.generate_inputs(config, post_data)}  # type: ignore
+        if include_labels:
+            if config.model_class == ModelClass.T5:
                 data_d['label'] = formatter.generate_labels(config, post_data)
-            data.append(data_d)
-        else:
-            messages: list = formatter.generate_inputs(config, post_data)  # type: ignore
-            if include_labels:
-                messages += formatter.generate_labels(config, post_data)
-            data.append({ "messages": messages })
+            else:
+                data_d['text'] += formatter.generate_labels(config, post_data)
+        data.append(data_d)
         
     return Dataset.from_list(data)
 

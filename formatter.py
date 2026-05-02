@@ -57,7 +57,14 @@ class PostData:
         post_data = json.load(open(os.path.join(path, 'manifest.json'), 'r'))
 
         image_paths = [os.path.join(path, d['filename']) for d in post_data.get('images', [])]
-        images = [Image.open(fname) for fname in image_paths]
+
+        # NOTE THAT ALL IMAGES ARE RESIZED
+        images = []
+        for fname in image_paths:
+            im = Image.open(fname)
+            l, w = im.size
+            new_size = (int(l / 4), int(w / 4))
+            images.append(im.resize(new_size))
 
         return PostData(
             text=cls.simple_format_user_text_prompt(post_data),
