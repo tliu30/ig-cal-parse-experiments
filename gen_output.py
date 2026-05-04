@@ -32,24 +32,15 @@ def parse_args():
 
 def benchmark_run(
     model: AutoModelForCausalLM,
-    tokenizer: AutoTokenizer,
-    prompt: str,
+    inputs,
     max_new_tokens: int = 256,
 ) -> RunMetrics:
-    device = next(model.parameters()).device
-    inputs = tokenizer.apply_chat_template(
-        prompt,
-        add_generation_prompt=True,
-        tokenize=True,
-        return_dict=True,
-        return_tensors="pt",
-    ).to(device)
     n_prompt = inputs["input_ids"].shape[1]
     
     ttft_processor = TTFTLogitsProcessor()
     processors = LogitsProcessorList([ttft_processor])
     
-    reset_memory_stats(device)
+    reset_memory_stats(model.device)
     t_start = time.perf_counter()
     
     with torch.no_grad():
@@ -67,15 +58,17 @@ def benchmark_run(
     wall = t_end - t_start
     n_out = output_ids.shape[1] - n_prompt
     
-    return RunMetrics(
+    metrics = RunMetrics(
         prompt_tokens=n_prompt,
         output_tokens=n_out,
         wall_time_s=wall,
         time_to_first_token_s=ttft,
         prefill_tokens_per_sec=n_prompt / ttft,
         decode_tokens_per_sec=n_out / (wall - ttft),
-        peak_memory_bytes=peak_memory_bytes(device),
+        peak_memory_bytes=peak_memory_bytes(model.device),
     )
+
+    return output_ids, metrics
 
 def main(
     model,
@@ -125,40 +118,3 @@ def main(
 
     
     return summary
-
-
-if __name__ == '__main__':
-    dotenv.load_dotenv()
-    s3 = boto3.client('s3')
-    
-    _DEVICE = torch.device('cpu')
-    if torch.cuda.is_available():
-        _DEVICE = torch.device('cuda')
-        
-    args = parse_args()
-    model_name = args.modelname
-    output_fname = args.outfname
-    data_fname = args.datafname
-
-    config = model_config.get_config_for_model_name(model_name)
-    
-    tokenizer = AutoProcessor.from_pretrained(model_name)
-    model = config.auto_model_cls.from_pretrained(model_name)
-    model.to(_DEVICE)
-
-    eval_dataset = datasets.load_dataset(
-        'json',
-        data_files=data_fname,
-        split='train[:10]',
-    )
-
-    stats_d = main(model, tokenizer, eval_dataset)
-
-    fobj = StringIO()
-    json.dump(stats_d, fobj)
-    fobj.seek(0)
-
-    print("Uploading to s3...")
-    s3.upload_fileobj(fobj, 'ig-extract-asdsa', output_fname)
-    print("Uploaded!")
-    

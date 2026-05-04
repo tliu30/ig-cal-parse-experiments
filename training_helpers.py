@@ -20,12 +20,20 @@ def get_input_iter_for_eval(config: FormatConfig, processor, in_data):
         elif config.auto_model_cls == AutoModelForCausalLM:
             # Assume just one assistant
             mod_text = [message for message in x['text'] if message['role'] != 'assistant']
-            templated = processor.apply_chat_template(mod_text)
+            templated = processor.apply_chat_template(
+                mod_text, 
+                add_generation_prompt=True,
+                enable_thinking=False,
+            )
             yield processor(text=templated, return_tensors='pt')
         elif config.auto_model_cls == AutoModelForImageTextToText:
             # Assume just one assistant
             mod_text = [message for message in x['text'] if message['role'] != 'assistant']
-            templated = processor.apply_chat_template(mod_text)
+            templated = processor.apply_chat_template(
+                mod_text,
+                add_generation_prompt=True,
+                enable_thinking=False,
+            )
             yield processor(text=templated, images=x['images'], return_tensors='pt')
             
 
