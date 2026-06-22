@@ -38,23 +38,25 @@ class PostData:
     image_paths: list[str]
     images: list[ImageFile.ImageFile]
     annotation: str
+    shortcode: str
 
     @staticmethod
     def simple_format_user_text_prompt(d: Mapping):
         day_of_week = datetime.datetime.fromisoformat(d["extractedAt"]).strftime("%A")
         return "\n\n".join([
-            f"Current date: {day_of_week}, {d["extractedAt"]}",
+            "Extract all events from this Instagram post. Return ONLY a JSON array.",
+            f"##Current date:\n{day_of_week}, {d["extractedAt"]}",
+            f"## Post Caption\n{d["caption"]}",
             f"## OCR Text (from images)\n\n{"\n\n".join(
                 f"### Image {i}\n" + subd.get("ocrAccurate") for i, subd in enumerate(d["images"])
             )}",
-            f"## Post Caption\n{d["caption"]}",
-            "Extract all events from this Instagram post. Return ONLY a JSON array.",
         ])
 
     @classmethod
-    def load_from_dir(cls, path: str, labels_filename: str='human-labels.json') -> 'PostData':
+    def load_from_dir(cls, path: str, labels_filename: str='claude-labels.json') -> 'PostData':
         labels = json.load(open(os.path.join(path, labels_filename), 'r'))
         post_data = json.load(open(os.path.join(path, 'manifest.json'), 'r'))
+        shortcode = os.path.split(path.strip(os.path.sep))[-1]
 
         image_paths = [os.path.join(path, d['filename']) for d in post_data.get('images', [])]
 
@@ -71,6 +73,7 @@ class PostData:
             image_paths=image_paths,
             images=images,
             annotation=json.dumps(labels['events']),
+            shortcode=shortcode,
         )
 
 
@@ -102,6 +105,7 @@ def generate_inputs(config: FormatConfig, post_data: PostData) -> PreparedInputs
         return {
             "text": f"Extract the event description, startDatetime, endDatetime, and location in JSON format:\n\n{post_data.text}\n\n{image_keys}\n\nOutput: ",
             "images": post_data.images if config.content_includes_images else [],
+            "shortcode": post_data.shortcode,
         }
 
     messages: list[Message] = []
@@ -118,6 +122,7 @@ def generate_inputs(config: FormatConfig, post_data: PostData) -> PreparedInputs
             messages.append({ "role": "user", "content": mod_content})
     elif config.model_class == ModelClass.OCR:
         if config.model_name == "datalab-to/chandra-ocr-2":
+            # NOTE: NO PROMPT PROVIDED
             messages.append({ "role": "user", "content": _generate_content(config, "", num_images=len(post_data.images))})
         elif config.model_name == "zai-org/GLM-OCR":
             user_text_prompt = """请按下列JSON格式输出图中信息:
@@ -139,7 +144,8 @@ def generate_inputs(config: FormatConfig, post_data: PostData) -> PreparedInputs
 
     return {
         "text": messages,
-        "images": post_data.images if config.content_includes_images else None
+        "images": post_data.images if config.content_includes_images else None,
+        "shortcode": post_data.shortcode,
     }
 
 

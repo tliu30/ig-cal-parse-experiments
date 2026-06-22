@@ -31,22 +31,30 @@ def get_hf_dataset_from_ids(
     config: FormatConfig,
     ids: str,
     include_labels: bool = False,
-    labels_filename: str ='human-labels.json',
+    labels_filename: str ='claude-labels.json',
 ):
     data = []
+    n_failed = 0
     for _id in ids:
-        post_data = formatter.PostData.load_from_dir(
-            os.path.join(path_to_dir, _id),
-            labels_filename=labels_filename,
-        )
+        try:
+            post_data = formatter.PostData.load_from_dir(
+                os.path.join(path_to_dir, _id),
+                labels_filename=labels_filename,
+            )
+    
+            data_d = {**formatter.generate_inputs(config, post_data)}  # type: ignore
+            if include_labels:
+                if config.model_class == ModelClass.T5:
+                    data_d['label'] = formatter.generate_labels(config, post_data)
+                else:
+                    data_d['text'] += formatter.generate_labels(config, post_data)
+            data.append(data_d)
+        except Exception:
+            n_failed += 1
+            print(f"Failed to load! {_id}")
+            pass
 
-        data_d = {**formatter.generate_inputs(config, post_data)}  # type: ignore
-        if include_labels:
-            if config.model_class == ModelClass.T5:
-                data_d['label'] = formatter.generate_labels(config, post_data)
-            else:
-                data_d['text'] += formatter.generate_labels(config, post_data)
-        data.append(data_d)
+    print(f"nfailed {n_failed}")
         
     return Dataset.from_list(data)
 

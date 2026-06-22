@@ -14,9 +14,9 @@ def get_input_iter_for_eval(config: FormatConfig, processor, in_data):
     for x in in_data:
         if config.auto_model_cls == AutoModelForSeq2SeqLM:
             if config.content_includes_images:
-                yield processor(text=x['text'], images=x['images'], return_tensors='pt')
+                yield x['shortcode'], processor(text=x['text'], images=x['images'], return_tensors='pt')
             else:
-                yield processor(text=x['text'], return_tensors='pt')
+                yield x['shortcode'], processor(text=x['text'], return_tensors='pt')
         elif config.auto_model_cls == AutoModelForCausalLM:
             # Assume just one assistant
             mod_text = [message for message in x['text'] if message['role'] != 'assistant']
@@ -24,8 +24,9 @@ def get_input_iter_for_eval(config: FormatConfig, processor, in_data):
                 mod_text, 
                 add_generation_prompt=True,
                 enable_thinking=False,
+                tokenize=False,
             )
-            yield processor(text=templated, return_tensors='pt')
+            yield x['shortcode'], processor(text=templated, return_tensors='pt')
         elif config.auto_model_cls == AutoModelForImageTextToText:
             # Assume just one assistant
             mod_text = [message for message in x['text'] if message['role'] != 'assistant']
@@ -34,7 +35,7 @@ def get_input_iter_for_eval(config: FormatConfig, processor, in_data):
                 add_generation_prompt=True,
                 enable_thinking=False,
             )
-            yield processor(text=templated, images=x['images'], return_tensors='pt')
+            yield x['shortcode'], processor(text=templated, images=x['images'], return_tensors='pt')
             
 
 class LoraConfigOptions(TypedDict):
@@ -53,7 +54,15 @@ def get_lora_config(config: FormatConfig, overrides: LoraConfigOptions) -> LoraC
 
     if config.model_class == ModelClass.T5:
         return LoraConfig(
-            target_modules=["q", "v"],
+            target_modules=[
+                "q_proj",
+                "k_proj",
+                "v_proj",
+                "o_proj",
+                "gate_proj",
+                "up_proj",
+                "down_proj",
+            ],
             task_type=TaskType.SEQ_2_SEQ_LM,
             **params,  # type: ignore
         )
@@ -129,6 +138,10 @@ def t5_collator(config, processor):
             
         d = {"text": [], "images": [], "labels": []}
 
+        if type(x) == dict:
+            n = len(x['text'])
+            x = [{ k: x[k][i] for k in x } for i in range(n)]
+
         for _x in x:
             d["text"].append(_x["text"])
             d["labels"].append(_x["labels"])
@@ -151,7 +164,8 @@ def text_only_collator(config, processor):
         """Expects inputs "text" """
         # Get input ids
         templated = processor.apply_chat_template(
-            [x["text"] for x in batch],
+            # [x["text"] for x in batch],
+            batch["text"],
             add_generation_prompt=False,
             tokenize=False,
         )
@@ -162,7 +176,8 @@ def text_only_collator(config, processor):
         )["input_ids"]
 
         # Get prompt length in tokens (excluding assistant response)
-        non_assistant_chats = [x["text"][:-1] for x in batch]
+        # non_assistant_chats = [x["text"][:-1] for x in batch]
+        non_assistant_chats = [x[:-1] for x in batch["text"]]
         non_assistant_tokens = processor.apply_chat_template(
             non_assistant_chats,
             add_generation_prompt=True,
@@ -171,7 +186,8 @@ def text_only_collator(config, processor):
 
         # Count left padding
         tokens = processor.apply_chat_template(
-            [x["text"] for x in batch],
+            # [x["text"] for x in batch],
+            batch["text"],
             add_generation_prompt=False,
             tokenize=True,
         )['input_ids']
@@ -196,7 +212,7 @@ def text_only_collator(config, processor):
     collator = DataCollatorForLanguageModeling(-100, completion_only_loss=True)
 
     def _f(x):
-        return collator(prepro(processor, x))
+        return collator(prepro_chat_only(processor, x))
 
     return _f
 
@@ -223,7 +239,7 @@ def setup_trainer(
         
         model = get_peft_model(model, lora_conf)
         
-        return Seq2SeqTrainer(
+        return Trainer(
             model=model,
             args=training_args,
             train_dataset=train_dataset,
@@ -232,14 +248,16 @@ def setup_trainer(
             data_collator=t5_collator(config, processor),
         )
     elif config.auto_model_cls == AutoModelForCausalLM:
-        return SFTTrainer(
+        model = get_peft_model(model, lora_conf)
+        collator = text_only_collator(config, processor)
+        return Trainer(
             model=model,
             args=training_args,
-            data_collator=text_only_collator(config, processor),
-            train_dataset=train_dataset,
-            eval_dataset=eval_dataset,
+            train_dataset=train_dataset.map(collator, batched=True),
+            eval_dataset=eval_dataset.map(collator, batched=True),
             processing_class=processor,
-            peft_config=lora_conf,
+            # data_collator=collator,
+            # peft_config=lora_conf,
         )
     elif config.auto_model_cls == AutoModelForImageTextToText:
         postprocessing = lambda x: {
